@@ -354,3 +354,14 @@ input[type="text"]:focus, select:focus { outline: 3px solid var(--focus); outlin
   .leaderboard .lb-row.pulse { animation: none; }
   .meter-fill { transition: none; }
 }
+
+/* Phone fit (9 Dec): fluid title and tighter padding so nothing overflows at 360-400px. */
+h1 { font-size: clamp(36px, 10vw, 64px); overflow-wrap: anywhere; }
+h2 { font-size: clamp(28px, 7vw, 40px); overflow-wrap: anywhere; }
+@media (max-width: 480px) {
+  main#app { padding: 16px max(12px, env(safe-area-inset-left, 0px)) 48px; }
+  .panel { padding: 24px 18px 22px; }
+}
+input, select, textarea { max-width: 100%; min-width: 0; box-sizing: border-box; }
+.field, .grid-two > *, .hot-row > * { min-width: 0; }
+@media (max-width: 760px) { .grid-two, .hot-row { grid-template-columns: minmax(0, 1fr); } }
