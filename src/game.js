@@ -5,6 +5,7 @@
 // Cards are played only in the setup or between window, so they apply to the next turn.
 
 import { CARD_DEFS, makeCard, mulberry32, cardTargets, isHeld } from './cards.js';
+import { adaptiveVerdict, adaptiveCut, quantile, MIN_HISTORY } from './adaptive.js';
 
 export const SIGNALS = ['blink', 'head', 'latency', 'pulse'];
 export const WEIGHTS = { blink: 1, head: 1, latency: 1, pulse: 1 };
@@ -21,19 +22,20 @@ export const FRAMED_CON = 2;    // TRUTH framed as a BLUFF
 export const FOOLED_CON = 3;    // BLUFF fools the Machine
 export const CAUGHT_CON = -1;   // BLUFF caught: lose 1 CON, never below 0
 export const CAUGHT_CHIPS = 2;  // BLUFF caught: pay 2 chips into the POT
+// Set-Up mode (engine key 'pvp', Round 4): points, one winner. The Machine fooled: the hot seat +3. The Machine right:
+// the setter +2. STEAL on a caught bluff takes 2 points from the hot seat.
+export const SETUP_FOOLED = 3;
+export const SETUP_SETTER = 2;
+export const SETUP_STEAL = 2;
 
 // Start chips scale with the game length: 2 x laps + 6 (judge: 10 chips ran out by round 10).
 export function startChipsFor(laps) {
   return 2 * laps + 6;
 }
 
-// Machine verdict from z-scores. Pure.
-// zScores: { blink, head, latency, pulse } (missing or non-finite = unavailable).
-// opts: { pulseQuality, jinx, cheat, threshold }.
-export function machineVerdict(zScores = {}, opts = {}) {
-  const { pulseQuality, jinx = false, cheat = false } = opts;
-  const base = typeof opts.threshold === 'number' ? opts.threshold : BASE_THRESHOLD;
-  const threshold = jinx ? base / 2 : base;
+// Stress from z-scores: mean of the usable signals (pulse dropped when its quality is low). Pure.
+// Returns the raw stress (before CHEAT) and the evidence bars the reveal shows.
+export function readStress(zScores = {}, pulseQuality) {
   const evidence = {};
   let weighted = 0;
   let weightSum = 0;
@@ -52,10 +54,37 @@ export function machineVerdict(zScores = {}, opts = {}) {
       weightSum += weight;
     }
   }
-  let stress = weightSum > 0 ? weighted / weightSum : 0;
-  if (cheat) stress = 0;
-  const verdict = stress > threshold ? 'BLUFF' : 'TRUTH';
-  return { verdict, stress, threshold, jinx, cheat, pulseQuality: pulseQuality ?? null, evidence };
+  return { stress: weightSum > 0 ? weighted / weightSum : 0, evidence };
+}
+
+// Machine verdict from z-scores. Pure.
+// zScores: { blink, head, latency, pulse } (missing or non-finite = unavailable).
+// opts: { pulseQuality, jinx, cheat, threshold, history, heat, rng }.
+//   history: the player's earlier stress readings (warm-up plus answers). With at least MIN_HISTORY of them the
+//   adaptive rule (adaptive.js) decides; with fewer, the fixed threshold (BASE_THRESHOLD, or opts.threshold) decides.
+//   cheat: a flat, calm reading, so the verdict is TRUTH.
+export function machineVerdict(zScores = {}, opts = {}) {
+  const { pulseQuality, jinx = false, cheat = false } = opts;
+  const base = typeof opts.threshold === 'number' ? opts.threshold : BASE_THRESHOLD;
+  const { stress: stressRaw, evidence } = readStress(zScores, pulseQuality);
+  const adaptive = Array.isArray(opts.history) && opts.history.length >= MIN_HISTORY;
+  if (cheat) {
+    const shown = adaptive ? quantile(opts.history, adaptiveCut({ heat: opts.heat || 0, jinx })) : (jinx ? base / 2 : base);
+    return {
+      verdict: 'TRUTH', stress: 0, stressRaw, threshold: shown, jinx, cheat,
+      pulseQuality: pulseQuality ?? null, evidence, adaptive: null,
+    };
+  }
+  if (adaptive) {
+    const a = adaptiveVerdict(stressRaw, opts.history, { heat: opts.heat || 0, jinx, rng: opts.rng });
+    return {
+      verdict: a.verdict, stress: stressRaw, stressRaw, threshold: a.threshold, jinx, cheat,
+      pulseQuality: pulseQuality ?? null, evidence, adaptive: a,
+    };
+  }
+  const threshold = jinx ? base / 2 : base;
+  const verdict = stressRaw > threshold ? 'BLUFF' : 'TRUTH';
+  return { verdict, stress: stressRaw, stressRaw, threshold, jinx, cheat, pulseQuality: pulseQuality ?? null, evidence, adaptive: null };
 }
 
 export function createGame(options = {}) {
@@ -78,6 +107,7 @@ export function createGame(options = {}) {
   if (!Number.isInteger(startChips) || startChips < 0) throw new Error('startChips must be an integer >= 0');
 
   const rng = mulberry32(seed);
+  const judgeRng = mulberry32((seed + 1013904223) >>> 0);  // seeded coin for exact ties (adaptive.js)
   const N = names.length;
 
   const state = {
@@ -90,7 +120,7 @@ export function createGame(options = {}) {
     phase: 'setup',
     pot: 0,
     players: names.map((name, index) => ({
-      name, index, chips: startChips, con: 0, hand: [], stressSum: 0, stressN: 0,
+      name, index, chips: startChips, con: 0, points: 0, fools: 0, hand: [], stressSum: 0, stressN: 0, stressHistory: [], answerHistory: [],
     })),
     cardSeq: 0,
     pending: [],      // cards waiting for their target's next turn
@@ -194,7 +224,7 @@ export function createGame(options = {}) {
       stealers: [],
       cards: [],        // every card affecting this turn, played by anyone (the reveal reads this)
       verdict: null,
-      calls: {},
+      setter: state.mode === 'pvp' ? (state.round + 1) % N : null,
       result: null,
     };
 
@@ -241,45 +271,54 @@ export function createGame(options = {}) {
   function dealSecret(choice) {
     if (state.phase !== 'dealing') throw new Error(`dealSecret not allowed in phase ${state.phase}`);
     const turn = state.turn;
-    let secret;
-    if (state.mode === 'party') {
-      if (choice !== 'TRUTH' && choice !== 'BLUFF') throw new Error("party: the hot seat must choose 'TRUTH' or 'BLUFF'");
-      secret = choice;
-      turn.choice = choice;
-    } else {
-      secret = rng() < 0.5 ? 'TRUTH' : 'BLUFF';
+    // Party: the hot seat chooses. Set-Up: the setter chooses. Both openly, on the shared screen.
+    if (choice !== 'TRUTH' && choice !== 'BLUFF') {
+      throw new Error(state.mode === 'party' ? "party: the hot seat must choose 'TRUTH' or 'BLUFF'" : "set-up: the setter must choose 'TRUTH' or 'BLUFF'");
     }
+    const secret = choice;
+    turn.choice = choice;
     turn.secret = secret;
     state.phase = 'answering';
     return { secret };
   }
 
+  // Warm-up readings for one player (Round 4): [{ z, pulseQuality }, ...] from the calm warm-up questions.
+  // They seed that player's running distribution before the first real answer. Setup phase only.
+  function seedWarmup(player, readings) {
+    if (state.phase !== 'setup') throw new Error(`seedWarmup not allowed in phase ${state.phase}`);
+    const p = resolvePlayer(player);
+    for (const r of readings) p.stressHistory.push(readStress(r.z, r.pulseQuality).stress);
+    return p.stressHistory.length;
+  }
+
   function submitReading(zScores, pulseQuality) {
     if (state.phase !== 'answering') throw new Error(`submitReading not allowed in phase ${state.phase}`);
     if (state.turn.verdict) throw new Error('reading already submitted for this turn');
+    const hot = state.players[state.turn.hot];
+    // Party (Round 5): the rank pool is every player's non-CHEAT answers, so one player's warm-up offset cannot
+    // make them one-sided. Until the table has MIN_HISTORY answers, the hot seat's own history (warm-up) is used.
+    // Set-Up keeps its own history.
+    let pool = hot.stressHistory;
+    if (state.mode === 'party') {
+      const pooled = state.players.flatMap((p) => p.answerHistory);
+      if (pooled.length >= MIN_HISTORY) pool = pooled;
+    }
     const verdict = machineVerdict(zScores, {
       pulseQuality, jinx: state.turn.jinx, cheat: state.turn.cheat,
+      history: pool, rng: judgeRng,
     });
     state.turn.verdict = verdict;
-    // Real stress only: CHEAT readings are overridden to 0, so they are not counted (no gaming the tie-break).
+    // Real stress only: CHEAT readings are not counted (no gaming the tie-break). The running distribution
+    // takes the same rule: a CHEAT answer is not added to it.
     if (!state.turn.cheat) {
-      const hot = state.players[state.turn.hot];
       hot.stressSum += verdict.stress;
       hot.stressN += 1;
+      hot.stressHistory.push(verdict.stressRaw);
+      hot.answerHistory.push(verdict.stressRaw);
     }
     return verdict;
   }
 
-  function submitCall(caller, call) {
-    if (state.mode !== 'pvp') throw new Error('submitCall is for pvp mode');
-    if (state.phase !== 'answering') throw new Error(`submitCall not allowed in phase ${state.phase}`);
-    const p = resolvePlayer(caller);
-    if (p.index === state.turn.hot) throw new Error('the hot seat does not call');
-    if (call !== 'TRUTH' && call !== 'BLUFF') throw new Error("call must be 'TRUTH' or 'BLUFF'");
-    if (state.turn.calls[p.index]) throw new Error(`${p.name} already called`);
-    state.turn.calls[p.index] = call;
-    return { caller: p.name, call };
-  }
 
   function playCard(player, card, target) {
     if (state.phase !== 'setup' && state.phase !== 'between') {
@@ -328,7 +367,7 @@ export function createGame(options = {}) {
 
     const entry = { type, by: by.index, target: targetPlayer.index, id: owned.id };
     // Party STEAL must land on the target's answer within the lap it was played in.
-    if (state.mode === 'party' && type === 'STEAL') entry.expiresRound = (lapOf(state.round) + 1) * N - 1;
+    if (type === 'STEAL') entry.expiresRound = (lapOf(state.round) + 1) * N - 1;
     state.pending.push(entry);
     log(`${by.name} played ${type} on ${targetPlayer.name}`, {
       by: by.name,
@@ -384,27 +423,31 @@ export function createGame(options = {}) {
         res.steals.push({ by: stealer.name, from: hot.name, amount: moved, kind: 'CON' });
       }
     } else {
-      const others = state.players.filter((p) => p.index !== hot.index);
-      const missing = others.filter((p) => !turn.calls[p.index]).map((p) => p.name);
-      if (missing.length) throw new Error(`missing calls from: ${missing.join(', ')}`);
-      if (turn.verdict) res.verdict = turn.verdict.verdict;
-      for (const p of others) {
-        const call = turn.calls[p.index];
-        const right = call === secret;
-        if (right) {
-          const moved = transfer(hot, p, 1);
-          res.transfers.push({ from: hot.name, to: p.name, amount: moved, call });
-        } else {
-          const moved = transfer(p, hot, 1);
-          res.transfers.push({ from: p.name, to: hot.name, amount: moved, call });
-        }
+      // Set-Up: the Machine fooled, the hot seat +3; the Machine right, the setter +2. One winner at the end.
+      if (!turn.verdict) throw new Error('set-up needs submitReading before resolveTurn');
+      const verdict = turn.verdict.verdict;
+      const setter = state.players[turn.setter];
+      res.verdict = verdict;
+      res.setter = setter.name;
+      res.machineRight = verdict === secret;
+      if (res.machineRight) {
+        setter.points += SETUP_SETTER;
+        res.pointsChange = { player: setter.name, amount: SETUP_SETTER, why: 'setter' };
+        res.outcome = secret === 'BLUFF' ? 'caught' : 'truth';
+      } else {
+        hot.points += SETUP_FOOLED;
+        hot.fools += 1;
+        res.pointsChange = { player: hot.name, amount: SETUP_FOOLED, why: 'fooled' };
+        res.outcome = secret === 'BLUFF' ? 'fooled' : 'framed';
       }
-      for (const s of turn.stealers) {
-        const stealer = state.players[s];
-        if (turn.calls[s] !== secret) continue;
-        const amount = Math.floor(hot.chips / 2);
-        const moved = transfer(hot, stealer, amount);
-        res.steals.push({ by: stealer.name, from: hot.name, amount: moved, kind: 'chips' });
+      // STEAL (Set-Up): a caught bluff lets the stealer take 2 points from the hot seat (never below 0).
+      for (const s2 of turn.stealers) {
+        if (res.outcome !== 'caught') break;
+        const stealer = state.players[s2];
+        const moved = Math.max(0, Math.min(SETUP_STEAL, hot.points));
+        hot.points -= moved;
+        stealer.points += moved;
+        res.steals.push({ by: stealer.name, from: hot.name, amount: moved, kind: 'points' });
       }
     }
 
@@ -417,7 +460,39 @@ export function createGame(options = {}) {
 
   // Party end: top CON wins. Still tied: lower average stress wins (players with no reading lose ties).
   // Still tied after that: the pot is split.
+  // Set-Up end: most points wins, ONE winner. Ties: lower average stress (no reading loses), then most fools,
+  // then a seeded coin (judgeRng), so the winner is always one player.
+  function finalizeSetup() {
+    const top = Math.max(...state.players.map((p) => p.points));
+    let winners = state.players.filter((p) => p.points === top);
+    const avg = (p) => (p.stressN ? p.stressSum / p.stressN : Infinity);
+    const stressBest = Math.min(...winners.map(avg));
+    let byStress = false;
+    if (winners.length > 1) {
+      const calmest = winners.filter((p) => avg(p) === stressBest);
+      if (calmest.length < winners.length) byStress = true;
+      winners = calmest;
+    }
+    let byFools = false;
+    if (winners.length > 1) {
+      const most = Math.max(...winners.map((p) => p.fools));
+      const more = winners.filter((p) => p.fools === most);
+      if (more.length < winners.length) byFools = true;
+      winners = more;
+    }
+    let byCoin = false;
+    if (winners.length > 1) {
+      byCoin = true;
+      winners = [winners[Math.floor(judgeRng() * winners.length)]];
+    }
+    state.payout = {
+      winners: winners.map((w) => w.name), share: 0, remainder: 0, tie: false, byStress, byFools, byCoin, con: top,
+    };
+    log(`${winners[0].name} wins with ${top} points`, { payout: state.payout });
+  }
+
   function finalize() {
+    if (state.mode === 'pvp') return finalizeSetup();
     if (state.mode !== 'party') return;
     const top = Math.max(...state.players.map((p) => p.con));
     let winners = state.players.filter((p) => p.con === top);
@@ -462,14 +537,14 @@ export function createGame(options = {}) {
   function results() {
     const ordered = state.players.slice().sort((a, b) => {
       if (state.mode === 'party') return b.con - a.con || b.chips - a.chips || a.index - b.index;
-      return b.chips - a.chips || a.index - b.index;
+      return b.points - a.points || a.index - b.index;
     });
-    const standings = ordered.map((p) => ({ name: p.name, con: p.con, chips: p.chips }));
+    const standings = ordered.map((p) => ({ name: p.name, con: p.con, chips: p.chips, points: p.points, fools: p.fools }));
     let winners;
     if (state.mode === 'party') {
       winners = state.payout ? state.payout.winners : standings.filter((s) => s.con === standings[0].con).map((s) => s.name);
     } else {
-      winners = standings.filter((s) => s.chips === standings[0].chips).map((s) => s.name);
+      winners = state.payout ? state.payout.winners : standings.filter((s) => s.points === standings[0].points).map((s) => s.name);
     }
     return {
       mode: state.mode,
@@ -487,8 +562,8 @@ export function createGame(options = {}) {
     startRound,
     dealSecret,
     playCard,
+    seedWarmup,
     submitReading,
-    submitCall,
     resolveTurn,
     nextTurn,
     isOver,

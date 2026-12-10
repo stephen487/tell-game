@@ -2,7 +2,9 @@
 // SPEC "Mode 3" (round 3). Same points as party: truth read +1, framed +2, fooled +3, caught -1 (score never below 0).
 // Machine heat: each Machine error lowers its threshold by 0.1 (capped at 0.5 total); each catch recovers 0.05.
 // Two cards per run: CHEAT and SECOND CHANCE.
-import { machineVerdict, BASE_THRESHOLD, TRUTH_CON, FRAMED_CON, FOOLED_CON, CAUGHT_CON } from './game.js';
+import { machineVerdict, readStress, BASE_THRESHOLD, TRUTH_CON, FRAMED_CON, FOOLED_CON, CAUGHT_CON } from './game.js';
+import { adaptiveCut, quantile, MIN_HISTORY } from './adaptive.js';
+import { mulberry32 } from './cards.js';
 
 export const SOLO_QUESTIONS = 10;
 // Q1-3 family, Q4-7 office and sherry, Q8-10 HARD.
@@ -23,8 +25,10 @@ export function rankFor(score) {
   return 'Open Book';
 }
 
-export function createSolo() {
+export function createSolo({ seed = Math.floor(Math.random() * 2 ** 32) } = {}) {
+  const judgeRng = mulberry32((seed + 1013904223) >>> 0);
   const state = {
+    memory: [],         // this player's running stress readings (warm-up, then non-CHEAT answers), see adaptive.js
     index: 0,            // 0-based question index
     phase: 'between',    // between -> asked -> answering -> judged -> between ... -> over
     score: 0,
@@ -44,11 +48,13 @@ export function createSolo() {
     ],
   };
 
-  const threshold = () => BASE_THRESHOLD - state.heat;
+  // Fixed rule until the warm-up has seeded MIN_HISTORY readings; then the adaptive rule (stress units).
+  const adaptive = () => state.memory.length >= MIN_HISTORY;
+  const threshold = () => (adaptive() ? quantile(state.memory, adaptiveCut({ heat: state.heat })) : BASE_THRESHOLD - state.heat);
 
   function snap() {
     const { score, fools, streak, bestStreak, heat, stressSum, stressN } = state;
-    return { score, fools, streak, bestStreak, heat, stressSum, stressN };
+    return { score, fools, streak, bestStreak, heat, stressSum, stressN, memory: state.memory.slice() };
   }
 
   // Play a card. CHEAT applies to the next answer (between questions). SECOND CHANCE re-asks the last question (after its reveal).
@@ -64,6 +70,13 @@ export function createSolo() {
     }
     state.hand = state.hand.filter((c) => c !== card);
     return { ok: true, type: card.type };
+  }
+
+  // Warm-up readings ([{ z, pulseQuality }], three calm questions answered truthfully). Seeds the running distribution.
+  function seedWarmup(readings) {
+    if (state.phase !== 'between' || state.index !== 0 || state.memory.length) throw new Error('warm-up is seeded once, before the first question');
+    for (const r of readings) state.memory.push(readStress(r.z, r.pulseQuality).stress);
+    return state.memory.length;
   }
 
   // Ask the next question. Returns its index, pack and whether CHEAT applies.
@@ -86,7 +99,10 @@ export function createSolo() {
   function judge(z, pulseQuality) {
     if (state.phase !== 'answering') throw new Error(`judge not allowed in phase ${state.phase}`);
     const cheat = state.cheatNext;
-    const v = machineVerdict(z || {}, { pulseQuality, cheat, threshold: threshold() });
+    const v = machineVerdict(z || {}, {
+      pulseQuality, cheat, threshold: BASE_THRESHOLD - state.heat,
+      history: state.memory, heat: state.heat, rng: judgeRng,
+    });
     state.snapshot = snap();
     let outcome;
     if (state.secret === 'BLUFF' && v.verdict === 'TRUTH') outcome = 'fooled';
@@ -114,6 +130,7 @@ export function createSolo() {
     if (!cheat) {
       state.stressSum += v.stress;
       state.stressN += 1;
+      if (adaptive()) state.memory.push(v.stressRaw);
     }
     state.cheatNext = false;
     state.phase = 'judged';
@@ -162,6 +179,7 @@ export function createSolo() {
     begin,
     choose,
     judge,
+    seedWarmup,
     secondChance,
     next,
     result,

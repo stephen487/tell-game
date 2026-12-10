@@ -68,6 +68,11 @@ export function calibratePlayer(sig, ms) {
   return sig.calibrate(ms);
 }
 
+// Round 4: seeds one player's running distribution with their warm-up readings (party and PvP).
+export function seedWarmup(game, playerIdx, readings) {
+  return game.seedWarmup(playerIdx, readings);
+}
+
 // One camera serves every player, so each hot seat is scored against their own calibration.
 export function selectBaseline(sig, baselines, playerIdx) {
   sig.useBaseline(baselines[playerIdx] || null);
@@ -81,12 +86,8 @@ export function judgeAnswer(game, sig) {
   return { reading, verdict };
 }
 
-// PvP only: record every other player's call, then resolve the turn.
-// calls is {callerIndex: 'TRUTH' | 'BLUFF'}. resolveTurn throws if any caller is missing.
-export function resolveRound(game, calls = {}) {
-  if (game.state.mode === 'pvp') {
-    for (const [idx, call] of Object.entries(calls)) game.submitCall(Number(idx), call);
-  }
+// Resolves the turn (party, or Set-Up with its points). Set-Up has no calls: the Machine and the setter decide.
+export function resolveRound(game) {
   return game.resolveTurn();
 }
 
@@ -108,17 +109,18 @@ export function describeOutcome(game, res) {
     };
     lines.push(byOutcome[res.outcome]);
   } else {
-    for (const t of res.transfers) {
-      const caller = t.to === res.hot ? t.from : t.to;
-      const right = t.call === res.secret;
-      lines.push(`${caller} called ${t.call}: ${right ? 'right, takes 1 chip' : 'wrong, pays 1 chip'}.`);
-    }
+    // Set-Up: the hot seat +3 when the Machine is fooled, the setter +2 when the Machine is right.
+    const pc = res.pointsChange;
+    if (pc && pc.why === 'fooled') lines.push(`The Machine was fooled. ${pc.player} gains +${pc.amount} points.`);
+    else if (pc) lines.push(`The Machine was right. ${pc.player} (setter) gains +${pc.amount} points.`);
   }
   for (const s of res.steals) {
     if (s.kind === 'CON') {
       lines.push(`${s.by} took ${s.amount} CON from ${s.from} with a STEAL.`);
     } else {
-      lines.push(`${s.by} stole ${s.amount} chip${s.amount === 1 ? '' : 's'} with a STEAL.`);
+      lines.push(s.kind === 'points'
+        ? `${s.by} took ${s.amount} point${s.amount === 1 ? '' : 's'} from ${s.from} with a STEAL.`
+        : `${s.by} stole ${s.amount} chip${s.amount === 1 ? '' : 's'} with a STEAL.`);
     }
   }
   return lines;
@@ -165,7 +167,7 @@ export function scoreboard(game, history) {
 // End-screen awards, computed from the engine's results and the turn history.
 //   conmen: indexes with the top CON after the stress tie-break (a tie left after that splits the pot).
 //   potWon: party only, what each conman took from the pot.
-//   lieDetectors: pvp only, the most correct calls. Party has no human calls, so it is empty.
+//   lieDetectors: always empty now (Set-Up has no calls; kept so the end screen reads the same shape).
 //   coldest: index with the lowest average stress, or null if nobody has a reading.
 export function awards(game, history) {
   const { players, mode } = game.state;
@@ -206,8 +208,51 @@ export function standingsRows(game) {
 
 // Resolves a turn for the reveal and returns the standings and pot as they were just before the resolve.
 // The reveal strip shows this snapshot until the drumroll is opened, so the new scores do not spoil it.
-export function resolveForReveal(game, calls = {}) {
+export function resolveForReveal(game) {
   const snapshot = { rows: standingsRows(game), pot: game.state.pot };
-  const res = resolveRound(game, calls);
+  const res = resolveRound(game);
   return { res, snapshot };
 }
+
+// The big banner on the shared screen, shown before the answer starts. null until the order is set.
+// Set-Up: "ANN ORDERS BEN TO BLUFF!" (the setter orders the hot seat). Party: "BEN CHOOSES TO TRUTH!".
+export function orderBanner(game) {
+  const t = game.state.turn;
+  if (!t || !t.secret) return null;
+  const hot = game.state.players[t.hot].name.toUpperCase();
+  if (game.state.mode === 'pvp') {
+    const setter = game.state.players[t.setter].name.toUpperCase();
+    return `${setter} ORDERS ${hot} TO ${t.secret}!`;
+  }
+  return `${hot} CHOOSES TO ${t.secret}!`;
+}
+
+// Round 5: the optional drinking rule (naughty pack only, toggle default OFF). Shown on the reveal when enabled.
+// Caught -> the hot seat takes a sip; fooled -> the hot seat hands one out. No counting, no escalation.
+export const DRINK_CAUGHT = 'Caught? Take a sip \u{1F37A}';
+export const DRINK_FOOLED = 'Fooled it? Hand out a sip';
+export function drinkingCue(outcome, enabled) {
+  if (enabled !== true) return null;
+  if (outcome === 'caught') return DRINK_CAUGHT;
+  if (outcome === 'fooled') return DRINK_FOOLED;
+  return null;
+}
+
+// Round 5: Chicken out on a forfeit. Points, floor 0: party CON, set-up points. With the drinking rule on, the
+// penalty is a sip instead of a point. Returns the new score and what the caller should show.
+export const CHICKEN_JEERS = ['Chicken! Bawk bawk!', 'Cluck off, then!', 'Feathers all over you!', 'The elves are ashamed of you'];
+export function chickenOut(score, { drinking = false } = {}) {
+  if (drinking === true) return { score, sip: true, lost: 0 };
+  const next = Math.max(0, score - 1);
+  return { score: next, sip: false, lost: score - next };
+}
+
+// Applies chickenOut to one player in the engine state (party: con, set-up: points). Returns the chickenOut result.
+export function chickenOutFor(game, playerIdx, { drinking = false } = {}) {
+  const p = game.state.players[playerIdx];
+  const key = game.state.mode === 'party' ? 'con' : 'points';
+  const r = chickenOut(p[key], { drinking });
+  p[key] = r.score;
+  return r;
+}
+

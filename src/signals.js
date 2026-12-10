@@ -309,13 +309,66 @@ export function computeBaseline(samples, t0, t1) {
   };
 }
 
+// z-scores for one answer's raw features against a calibrated baseline. null when uncalibrated.
+export function zFromRaw(raw, baseline) {
+  if (!baseline || !baseline.calibrated) return null;
+  return {
+    blink: zscore(raw.blinkRate, baseline.blink.mean, baseline.blink.std, CFG.floors.blink),
+    head: zscore(raw.headMove, baseline.head.mean, baseline.head.std, CFG.floors.head),
+    latency: baseline.latency
+      ? zscore(raw.latencyMs, baseline.latency.mean, baseline.latency.std, CFG.floors.latency)
+      : null,
+    pulse: baseline.pulse && raw.pulseQuality >= CFG.pulseMinQuality
+      ? zscore(raw.bpm, baseline.pulse.mean, baseline.pulse.std, CFG.floors.pulse)
+      : null,
+  };
+}
+
+// Round 4 warm-up: a baseline from three answered warm-up questions instead of a read sentence.
+// windows: [{t0, t1}] from endAnswer(). Each warm-up answer is re-featured with the calibrated thresholds,
+// so its readings match a live answer. Needs three readings with a face. Returns {baseline, readings}
+// where readings are [{ z, pulseQuality }] (z against this baseline) for seeding the Machine's history.
+export function warmupBaseline(samples, windows) {
+  const win = samples.filter((x) => x.ear !== undefined && windows.some((w) => x.t >= w.t0 && x.t <= w.t1));
+  if (windows.length < 3 || win.length < 10) return { baseline: { calibrated: false, reason: 'not enough face frames' }, readings: [] };
+  const earOpen = percentile(win.map((x) => x.ear), 50);
+  const earThr = CFG.blinkEarRatio * earOpen;
+  const lipRest = percentile(win.map((x) => x.lip), 10);
+  const lipThr = lipRest + CFG.lipOpenDelta;
+  const raws = windows.map((w) => windowFeatures(samples, w.t0, w.t1, earThr, lipThr));
+  const blink = raws.map((r) => r.blinkRate);
+  const head = raws.map((r) => r.headMove);
+  const lat = raws.map((r) => r.latencyMs);
+  const pulseOk = raws.filter((r) => r.pulseQuality >= CFG.pulseMinQuality).map((r) => r.bpm);
+  const baseline = {
+    calibrated: true,
+    warmup: true,
+    earOpen,
+    earThr,
+    lipRest,
+    lipThr,
+    blink: { mean: mean(blink), std: std(blink), n: blink.length },
+    head: { mean: mean(head), std: std(head), n: head.length },
+    latency: { mean: mean(lat), std: std(lat), n: lat.length },
+    pulse: pulseOk.length >= 2 ? { mean: mean(pulseOk), std: std(pulseOk), n: pulseOk.length } : null,
+  };
+  const readings = raws.map((r) => ({ z: zFromRaw(r, baseline), pulseQuality: r.pulseQuality }));
+  return { baseline, readings };
+}
+
 // Features for one answer window [t0, end]. Pulse uses the last ~10 s up to end.
 export function answerFeatures(samples, t0, baseline) {
-  const ans = between(samples, t0, Infinity);
-  const end = ans.length ? ans[ans.length - 1].t : t0;
-  const durSec = Math.max(0.001, (end - t0) / 1000);
   const earThr = baseline && baseline.calibrated ? baseline.earThr : 0.2;
   const lipThr = baseline && baseline.calibrated ? baseline.lipThr : 0.05;
+  return windowFeatures(samples, t0, Infinity, earThr, lipThr);
+}
+
+// The same per-answer features over [t0, t1] with explicit thresholds. Warm-up readings use this so they
+// are computed exactly as a live answer is, once the calibrated thresholds are known.
+export function windowFeatures(samples, t0, t1, earThr, lipThr) {
+  const ans = between(samples, t0, t1);
+  const end = ans.length ? ans[ans.length - 1].t : t0;
+  const durSec = Math.max(0.001, (end - t0) / 1000);
 
   const blinkRate = countBlinks(ans.map((s) => s.ear), earThr) / durSec;
   const heads = ans.slice(1).map((s) => s.head);
@@ -373,6 +426,7 @@ export function createSignals({ video = null, fake = false, seed = 1, fps = CFG.
   let answerIndex = 0;
   let liveSmoothed = null;
   let fakeLiveTick = 0;
+  let warmupAnswer = false;
   let script = null;
 
   // Fake source state.
@@ -456,6 +510,10 @@ export function createSignals({ video = null, fake = false, seed = 1, fps = CFG.
 
   function calibrationScript() {
     return { kind: 'calib', blinkPerFrame: 0.25 / fps, headSd: 0.6, lipOnsetMs: 500, bpm: 70 };
+  }
+
+  function calmScript() {
+    return { blinkPerFrame: 0.25 / fps, headSd: 0.6, lipOnsetMs: 600, bpm: 70 };
   }
 
   function answerScript(index) {
@@ -567,6 +625,13 @@ export function createSignals({ video = null, fake = false, seed = 1, fps = CFG.
       baseline = b || null;
     },
 
+    // Round 4: builds the baseline and the Machine's seed readings from the warm-up answers' windows.
+    warmupBaseline(windows) {
+      const out = warmupBaseline(samples, windows);
+      if (out.baseline.calibrated) baseline = out.baseline;
+      return out;
+    },
+
     // Records the calm baseline over ms. Resolves with the baseline object.
     async calibrate(ms) {
       const t0 = now();
@@ -580,10 +645,11 @@ export function createSignals({ video = null, fake = false, seed = 1, fps = CFG.
       return baseline;
     },
 
-    beginAnswer() {
+    beginAnswer({ warmup = false } = {}) {
       answerT0 = now();
       answerIndex++;
       liveSmoothed = null;
+      warmupAnswer = warmup;
     },
 
     // Smoothed instantaneous stress for the hot-seat meter. null when there is no answer, no baseline, or too few frames.
@@ -609,30 +675,20 @@ export function createSignals({ video = null, fake = false, seed = 1, fps = CFG.
       if (fake) {
         // Fake answers last 10 s and the answer's script depends on how many answers came before.
         const index = answerIndex - 1;
-        const s = answerScript(index);
+        const s = warmupAnswer ? calmScript() : answerScript(index);
         script = s;
         fakeNow = answerT0;
         pumpFake(CFG.pulseWindowMs, s);
       }
+      const t0 = answerT0;
       const raw = answerFeatures(samples, answerT0, baseline);
       answerT0 = null;
-
       const calibrated = !!(baseline && baseline.calibrated);
-      let z = null;
-      if (calibrated) {
-        z = {
-          blink: zscore(raw.blinkRate, baseline.blink.mean, baseline.blink.std, CFG.floors.blink),
-          head: zscore(raw.headMove, baseline.head.mean, baseline.head.std, CFG.floors.head),
-          latency: baseline.latency
-            ? zscore(raw.latencyMs, baseline.latency.mean, baseline.latency.std, CFG.floors.latency)
-            : null,
-          pulse: baseline.pulse && raw.pulseQuality >= CFG.pulseMinQuality
-            ? zscore(raw.bpm, baseline.pulse.mean, baseline.pulse.std, CFG.floors.pulse)
-            : null,
-        };
-      }
+      const z = calibrated ? zFromRaw(raw, baseline) : null;
+      const t1 = samples.length ? samples[samples.length - 1].t : t0;
       return {
         z,
+        window: { t0, t1 },
         pulseQuality: raw.pulseQuality,
         calibrated,
         raw: {

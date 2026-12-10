@@ -3,6 +3,13 @@
 
 export const PACK_NAMES = ['family', 'office', 'sherry', 'hard'];
 
+// Round 4 warm-up: three easy questions every player answers truthfully, out loud. Not a pack: nothing is judged.
+export const WARMUP_QUESTIONS = [
+  'What did you have for breakfast?',
+  'What is the last film you watched?',
+  'What colour is your front door?',
+];
+
 export const PACKS = {
   family: [
     'Have you ever re-gifted a present?',
@@ -188,6 +195,69 @@ export const PACKS = {
 };
 
 // Deterministic-friendly pick: rng is a function returning [0,1). Avoids repeats until a pack is exhausted.
+// Round 5: the adults-only pack (18+). Cheeky and suggestive, never explicit. Not in PACK_NAMES, so the clean-pack
+// rules above do not apply to it. Never the default: the setup screen asks everyone to confirm they are 18+ first.
+export const ADULT_PACK_IDS = ['naughty'];
+export const NAUGHTY_PACK_ID = 'naughty';
+// The default pack. Never an adult pack (tested in test/naughty.test.js).
+export const DEFAULT_PACK = 'family';
+// A pack may start only after the 18+ confirm, which the setup screen records as a flag.
+export function canStart({ pack = DEFAULT_PACK, adultsConfirmed = false } = {}) {
+  return !ADULT_PACK_IDS.includes(pack) || adultsConfirmed === true;
+}
+PACKS.naughty = [
+  "Have you ever snogged someone under the mistletoe you shouldn't have?",
+  "Have you ever faked enjoying a present... or anything else?",
+  "Have you ever sent a text to the wrong person that you really, really regretted?",
+  "Have you ever woken up somewhere and had no idea how you got there?",
+  "Have you ever pulled at a work Christmas party?",
+  "Have you ever stalked an ex on social media this year?",
+  "Have you ever had a crush on someone in this room?",
+  "Have you ever skinny-dipped?",
+  "Have you ever lied about how many people you've kissed?",
+  "Have you ever done the walk of shame on Boxing Day?",
+  "Have you ever snooped through a partner's phone?",
+  "Have you ever kissed someone just to make someone else jealous?",
+  "Have you ever been caught doing something naughty by a parent?",
+  "Have you ever re-gifted a present back to the person who gave it to you?",
+  "Have you ever pretended to be ill to get out of a family Christmas?",
+  "Have you ever slid into someone's DMs after midnight?",
+  "Have you ever sent a cheeky photo you'd hate your nan to see?",
+  "Have you ever forgotten someone's name halfway through a date?",
+  "Have you ever fancied a friend's partner?",
+  "Have you ever been kicked out of a pub?",
+  "Have you ever got off with someone at a wedding?",
+  "Have you ever lied on a dating app profile?",
+  "Have you ever worn the same underwear two days running?",
+  "Have you ever had a dream about someone here that you'd never admit to?",
+  "Have you ever eaten the chocolate from someone else's advent calendar?",
+  "Have you ever kissed two people in the same night?",
+  "Have you ever been dumped by text?",
+  "Have you ever had a one-night stand at Christmas?",
+  "Have you ever drunk-dialled an ex?",
+  "Have you ever been sick in a taxi?",
+  "Have you ever cheated at a board game on purpose to win?",
+  "Have you ever flirted your way out of a parking ticket or a fine?",
+  "Have you ever made out in a cloakroom?",
+  "Have you ever said \"I love you\" first and not meant it?",
+  "Have you ever lied about your age to get in somewhere?",
+  "Have you ever hooked up with a colleague?",
+  "Have you ever pretended your phone died to avoid replying to someone?",
+  "Have you ever had a secret relationship nobody knew about?",
+  "Have you ever got so drunk you sang karaoke on a table?",
+  "Have you ever been caught checking someone out?",
+  "Have you ever kissed someone you met that same night under ten minutes in?",
+  "Have you ever bought yourself a present and said it was from Santa?",
+  "Have you ever worn nothing but a Christmas jumper?",
+  "Have you ever sent a saucy message to the family group chat by mistake?",
+  "Have you ever left a party with someone you didn't arrive with?",
+  "Have you ever made a New Year's resolution you broke by the 2nd of January?",
+  "Have you ever got a love bite you had to hide at work?",
+  "Have you ever got lost on the way home from a Christmas do?",
+  "Have you ever had a fling on holiday?",
+  "Have you ever lied to someone in this room tonight?",
+];
+
 export function pickQuestion(packName, rng = Math.random, used = new Set()) {
   const pack = PACKS[packName];
   if (!pack) throw new Error(`Unknown pack: ${packName}`);

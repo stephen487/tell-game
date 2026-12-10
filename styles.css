@@ -1,4 +1,4 @@
-/* TELL — Christmas Chaos. Deep green, cream and gold. Snow is CSS only. AAA contrast on body text. */
+/* TELL — Christmas Chaos. Deep green, cream and gold. Title snow is one canvas (src/snow.js); celebrations are CSS and art. AAA contrast on body text. */
 :root {
   --green-deep: #0b2e22;
   --green: #14503b;
@@ -365,3 +365,89 @@ h2 { font-size: clamp(28px, 7vw, 40px); overflow-wrap: anywhere; }
 input, select, textarea { max-width: 100%; min-width: 0; box-sizing: border-box; }
 .field, .grid-two > *, .hot-row > * { min-width: 0; }
 @media (max-width: 760px) { .grid-two, .hot-row { grid-template-columns: minmax(0, 1fr); } }
+
+/* ---------- Round 4 celebrations (src/celebrate.js). Transforms and opacity only; removed after 3 s or on tap. ---------- */
+.cel-layer {
+  position: fixed; inset: 0; z-index: 60; overflow: hidden;
+  pointer-events: auto; cursor: pointer;
+  contain: layout paint style;
+}
+.cel-banner {
+  position: absolute; left: 0; right: 0; top: 8%; margin: 0; text-align: center;
+  font-family: Georgia, serif; font-size: 2rem; font-weight: 700; color: #1b1b1b;
+  background: #f4f1ea; padding: 0.5rem 1rem; box-sizing: border-box;
+}
+.cel { position: absolute; left: 50%; top: 42%; will-change: transform, opacity; }
+.cel-tree { transform: translate(-50%, -50%); animation: cel-wobble 0.9s ease-in-out 2 both; }
+@keyframes cel-wobble { 0%,100% { transform: translate(-50%,-50%) rotate(0); } 25% { transform: translate(-50%,-50%) rotate(-6deg); } 75% { transform: translate(-50%,-50%) rotate(6deg); } }
+.cel-bauble {
+  position: absolute; left: 50%; top: 42%; width: 12px; height: 12px; border-radius: 50%;
+  opacity: 0; animation: cel-burst 1.6s ease-out forwards;
+}
+@keyframes cel-burst { 0% { transform: translate(-50%,-50%) scale(0.2); opacity: 0; } 20% { opacity: 1; } 100% { transform: translate(calc(-50% + var(--dx)), calc(-50% + var(--dy))) scale(1); opacity: 0; } }
+.cel-reindeer { top: 62%; left: 0; animation: cel-skid 2.4s ease-out both; }
+@keyframes cel-skid { 0% { transform: translateX(-160px) rotate(-4deg); } 60% { transform: translateX(45vw) rotate(3deg); } 100% { transform: translateX(45vw) rotate(0); opacity: 0; } }
+.cel-nose { animation: cel-glow 0.4s ease-in-out infinite alternate; }
+@keyframes cel-glow { from { opacity: 0.45; } to { opacity: 1; } }
+.cel-sleigh { top: 22%; left: 0; animation: cel-fly 2.8s linear both; }
+@keyframes cel-fly { 0% { transform: translateX(110vw) translateY(0); } 50% { transform: translateX(-10vw) translateY(-18px); } 100% { transform: translateX(-60vw) translateY(0); } }
+.cel-elves { top: 66%; left: 0; width: 100%; display: flex; justify-content: space-around; transform: translateX(-50%); }
+.cel-elf { animation: cel-dance 0.5s ease-in-out infinite alternate; }
+@keyframes cel-dance { from { transform: translateY(0) rotate(-8deg); } to { transform: translateY(-18px) rotate(8deg); } }
+.cel-streamers { top: 0; left: 0; width: 100%; height: 100%; }
+.cel-streamer { position: absolute; top: -10%; width: 6px; height: 46px; opacity: 0; animation: cel-stream 2.2s ease-in forwards; }
+@keyframes cel-stream { 0% { transform: translateY(0) rotate(0); opacity: 1; } 100% { transform: translateY(110vh) rotate(540deg); opacity: 0.8; } }
+.cel-popper { position: absolute; top: 10%; width: 10px; height: 10px; border-radius: 50%; opacity: 0; animation: cel-pop 0.8s ease-out forwards; }
+@keyframes cel-pop { 0% { transform: scale(0.2); opacity: 1; } 100% { transform: translateY(-40px) scale(2.2); opacity: 0; } }
+.cel-tinsel { position: absolute; inset: 6px; border: 8px dashed #d4a017; box-sizing: border-box; animation: cel-shimmer 0.6s ease-in-out 4 alternate; }
+@keyframes cel-shimmer { from { opacity: 0.35; } to { opacity: 1; } }
+.cel-snow { position: absolute; inset: 0; width: 100%; height: 100%; left: 0; top: 0; transform: none; }
+.cel-flake { position: absolute; top: -5%; border-radius: 50%; background: #fff; opacity: 0.9; animation: cel-fall 2.6s linear forwards; }
+@keyframes cel-fall { to { transform: translateY(110vh); } }
+@media (prefers-reduced-motion: reduce) {
+  .cel-layer * { animation: none !important; }
+}
+
+/* ---------- Round 5 art (assets/art, 512 px webp on black). Each image sits on a dark stage so its black merges (no blend mode: the cream panel washed the neon out). ---------- */
+img, svg, canvas, video { max-width: 100%; height: auto; }
+.cel-art { position: absolute; left: 50%; top: 40%; width: min(64vw, 300px); height: auto; background: #07140f; padding: 8px; border-radius: 16px; box-sizing: border-box; pointer-events: none; transform: translate(-50%, -50%); will-change: transform, opacity; }
+.cel-art-win { animation: cel-art-fly 1.4s ease-out both; }
+@keyframes cel-art-fly {
+  0% { transform: translate(-150%, -50%) rotate(-24deg) scale(0.6); opacity: 0; }
+  60% { transform: translate(-50%, -50%) rotate(5deg) scale(1.06); opacity: 1; }
+  100% { transform: translate(-50%, -50%) rotate(0) scale(1); opacity: 1; }
+}
+.cel-art-lose { animation: cel-art-goad 1.5s ease-out both; }
+@keyframes cel-art-goad {
+  0% { transform: translate(-50%, -50%) scale(0.2); opacity: 0; }
+  25% { transform: translate(-50%, -50%) scale(1.12); opacity: 1; }
+  40% { transform: translate(-50%, -50%) rotate(-9deg) scale(1); }
+  55% { transform: translate(-50%, -50%) rotate(8deg); }
+  70% { transform: translate(-50%, -50%) rotate(-5deg); }
+  85% { transform: translate(-50%, -50%) rotate(3deg); }
+  100% { transform: translate(-50%, -50%) rotate(0); opacity: 1; }
+}
+.cel-art-static { animation: none; }
+.end-art { display: grid; gap: 14px; justify-items: center; margin: 12px 0 20px; }
+.framed-name { position: relative; width: min(100%, 420px); margin: 0 auto; }
+.art-frame { display: block; width: 100%; height: auto; background: #07140f; padding: 8px; border-radius: 16px; box-sizing: border-box; }
+.framed-text { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; padding: 22%; font-family: var(--font-display); font-size: clamp(40px, 8vw, 56px); line-height: 1.1; font-weight: 700; color: #f2c14e; text-shadow: 0 0 6px rgba(242, 193, 78, 0.8), 0 0 16px rgba(242, 193, 78, 0.5); overflow-wrap: anywhere; }
+.art-row { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; }
+.art-win, .art-lose { width: min(44vw, 200px); height: auto; background: #07140f; padding: 8px; border-radius: 16px; box-sizing: border-box; }
+.art-coal { display: grid; justify-items: center; gap: 6px; }
+.coal-line { font-size: 24px; font-family: var(--font-display); color: var(--cream); margin: 0; text-align: center; }
+/* Round 5, no horizontal overflow: every element is capped at its container's width (the rules above win where they set their own). */
+*, *::before, *::after { max-width: 100%; }
+
+/* ---------- Round 5 sound bar, title snow, forfeit card ---------- */
+.sound-bar { position: fixed; top: 8px; right: 8px; z-index: 90; display: flex; gap: 6px; }
+.sound-btn { min-width: 48px; min-height: 48px; padding: 6px 10px; font-size: 22px; line-height: 1; border-radius: 24px; border: 2px solid var(--gold); background: var(--green-deep); color: var(--cream); cursor: pointer; }
+.sound-btn:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
+.snow { position: fixed; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; z-index: 0; }
+main#app { position: relative; z-index: 1; }
+.forfeit-title { font-size: clamp(28px, 7vw, 44px); color: var(--gold); text-align: center; }
+.forfeit-text { font-size: clamp(24px, 6vw, 34px); text-align: center; }
+.chicken-jeer { font-size: 28px; color: var(--gold); text-align: center; }
+.drink-cue { color: var(--gold); }
+.check { display: flex; gap: 10px; align-items: center; min-height: 44px; }
+.check input { width: 24px; height: 24px; flex: 0 0 auto; }
