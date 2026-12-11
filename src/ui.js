@@ -3,13 +3,14 @@
 import { createSignals } from './signals.js';
 import { PARTY_RANGE, PVP_RANGE, DEFAULT_LAPS } from './game.js';
 import { createSolo, SOLO_QUESTIONS, SOLO_PACKS, rankFor } from './solo.js';
-import { pickQuestion, WARMUP_QUESTIONS, NAUGHTY_PACK_ID, DEFAULT_PACK, canStart } from './questions.js';
+import { pickQuestion, WARMUP_QUESTIONS, NAUGHTY_PACK_ID, DEFAULT_PACK, canStart, newGroupDefaults } from './questions.js';
 import { pickForfeit } from './forfeits.js';
-import { createSfx, musicFor, resultCues } from './sfx.js';
+import { createSfx, musicFor, resultCues, bindUnlock } from './sfx.js';
 import { startSnow } from './snow.js';
+import { bindCameraVisibility } from './camera_guard.js';
 import * as F from './flow.js';
 import {
-  celebrationFor, playCelebration, cancelCelebration, prefersReducedMotion, RESULT_SCREENS,
+  celebrationFor, playCelebration, welcomeFilm, playFilm, cancelCelebration, prefersReducedMotion, RESULT_SCREENS,
   roundArt, lastPlaceCoal, soloEndArt, artSrc, FRAME, CROWN, TRIO,
 } from './celebrate.js';
 
@@ -161,9 +162,32 @@ function stopCamera() {
   }
   S.sig = null;
   S.sigFake = true;
+  S.cameraPaused = false;
+  const resume = document.getElementById('resume-camera');
+  if (resume) resume.remove();
 }
 
 window.addEventListener('pagehide', stopCamera);
+
+// Round 6 item 7: a hidden page stops the stream (iPhone keeps a backgrounded stream alive). On return the UI offers
+// a tap to restart it, because getUserMedia needs a gesture.
+bindCameraVisibility(document, {
+  getSig: () => (S.sigFake ? null : S.sig),
+  onPause: () => { S.cameraPaused = true; },
+  onReturn: () => { if (S.cameraPaused) showResumeCamera(); },
+});
+
+function showResumeCamera() {
+  if (document.getElementById('resume-camera')) return;
+  const b = btn('Tap to resume camera', async () => {
+    try {
+      await S.sig.start();
+      S.cameraPaused = false;
+      b.remove();
+    } catch (_) { /* still blocked: the button stays for another tap */ }
+  }, { big: true, variant: 'gold', attrs: { id: 'resume-camera' } });
+  document.body.appendChild(b);
+}
 
 // Shared screens show the live leaderboard. Private screens (pass, hand, secret, choice, solo ask) never do.
 const SOLO_STRIP_SCREENS = new Set(['solo-hot', 'solo-reveal']);
@@ -310,8 +334,12 @@ function adultsView() {
 
 // ------------------------------------------------------------------ 1. title
 function titleView() {
+  const reduced = prefersReducedMotion();
+  const film = welcomeFilm(reduced);
+  const blow = () => { sfx.unlock(); sfxPlay('raspberry_trio'); if (!reduced) playFilm(film); };
   return panel(
-    h('div', { class: 'center' },
+    h('div', { class: 'center welcome' },
+      h('button', { type: 'button', class: 'welcome-trio', 'aria-label': 'Blow a raspberry', onclick: blow }, film),
       h('p', { class: 'kicker', text: 'A pass-and-play bluffing party' }),
       h('h1', { text: 'Santa’s Subterfuge' }),
       h('p', { class: 'honesty', text: 'The Machine measures stress, not lies.' }),
@@ -872,10 +900,12 @@ function scoreView() {
 function bonusBlock(results) {
   if (!S.forfeitsOn || S.mode === SOLO) return null;
   const coal = lastPlaceCoal(results.standings, results.winners);
-  if (!coal) return null;
+  // A shared coal (a tie for last) has no single bonus forfeit: only one last-placed player gets the button.
+  if (!coal || coal.names.length !== 1) return null;
+  const name = coal.names[0];
   if (S.bonus) return forfeitCard(S.bonus, () => { S.bonus.stage = 'finished'; go('end'); });
-  const idx = S.game.state.players.find((p) => p.name === coal.name).index;
-  return btn(`Bonus forfeit for ${coal.name}`, () => { S.bonus = { name: coal.name, idx, stage: 'choose', bonus: true }; go('end'); }, { variant: 'gold' });
+  const idx = S.game.state.players.find((p) => p.name === name).index;
+  return btn(`Bonus forfeit for ${name}`, () => { S.bonus = { name, idx, stage: 'choose', bonus: true }; go('end'); }, { variant: 'gold' });
 }
 
 // ------------------------------------------------------------------ 10. end screen (party and pvp)
@@ -923,6 +953,7 @@ function endView() {
     copy,
     btn('Play again', () => {
       stopCamera();
+      Object.assign(S, newGroupDefaults()); // Round 6: a new group re-confirms 18+ and starts with drinking off
       S.game = null;
       S.history = [];
       S.used.clear();
@@ -1028,6 +1059,7 @@ function soloEndView() {
     h('p', { class: 'big-text', text: calm }),
     btn('Play again', () => {
       stopCamera();
+      Object.assign(S, newGroupDefaults());
       S.solo = null;
       S.baselines = [];
       S.used.clear();
@@ -1099,7 +1131,7 @@ const VIEWS = {
 };
 
 // Unlock audio on the first tap (never before one), and a soft click on every button except the sound bar.
-document.addEventListener('pointerdown', () => sfx.unlock(), { passive: true });
+bindUnlock(document, sfx); // Round 6: pointerdown, touchend and click (iPhone needs a click or touchend too)
 document.addEventListener('click', (e) => {
   const b = e.target && e.target.closest ? e.target.closest('button') : null;
   if (b && !(b.closest && b.closest('#sound-bar'))) sfxPlay('click');

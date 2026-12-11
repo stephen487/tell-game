@@ -1,7 +1,8 @@
 // src/sfx.js — Round 5: sound effects and music, synthesized in code with the Web Audio API. No audio files, no network.
 // Import creates nothing. The AudioContext is made only by unlock(), which the UI calls from a user tap (iPhone rule),
 // and a suspended context is resumed there too. Nothing plays before a tap.
-// Quiet: master gain 0.5 at most. No cue is over 2 s except the drumroll and the end fanfare.
+// Quiet: master gain 0.5 at most. No cue is over 2 s except the drumroll, the end fanfare and the three-way raspberry.
+import { trioSamples, TRIO_SECONDS } from './fart.js';
 import { carolEvents } from './carols.js';
 
 export const SOUND_KEY = 'tell.sound';
@@ -9,10 +10,10 @@ export const MUSIC_KEY = 'tell.music';
 export const MASTER_GAIN = 0.5;
 export const MUSIC_GAIN = 0.12;
 export const CUE_SECONDS = {
-  drumroll: 1.5, fanfare: 0.8, bells: 0.7, popper: 0.9, raspberry: 0.7, trombone: 1.6,
+  drumroll: 1.5, fanfare: 0.8, bells: 0.7, popper: 0.9, raspberry: 0.7, raspberry_trio: TRIO_SECONDS, trombone: 1.6,
   thud: 0.5, click: 0.05, tick: 0.02, fanfare_end: 3.2,
 };
-export const LONG_CUES = ['drumroll', 'fanfare_end'];
+export const LONG_CUES = ['drumroll', 'fanfare_end', 'raspberry_trio'];
 
 // ---------- pure logic (tested in node) ----------
 
@@ -155,6 +156,16 @@ const CUES = {
     tone(ctx, out, { freq: 900, t0, dur: 0.12, type: 'sawtooth', peak: 0.08, glideTo: 200 });
     noiseHit(ctx, out, { t0: t0 + 0.05, dur: 0.7, peak: 0.08, type: 'highpass', freq: 5000 });
   },
+  // The welcome screen: the elf, Rudolph and Santa taking turns, made in fart.js.
+  raspberry_trio(ctx, out, t0) {
+    const samples = trioSamples(ctx.sampleRate);
+    const buf = ctx.createBuffer(1, samples.length, ctx.sampleRate);
+    buf.getChannelData(0).set(samples);
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.connect(out);
+    src.start(t0);
+  },
   // A comic raspberry: a low sawtooth 70-110 Hz with a fast wobble and a noise layer. About 0.7 s.
   raspberry(ctx, out, t0) {
     const o = ctx.createOscillator();
@@ -217,6 +228,13 @@ export function synthesize(cue, ctx, out, t0) {
 
 // ---------- the sound module ----------
 
+// Round 6: the gestures that may unlock audio on iPhone. pointerdown alone is not enough there.
+export const UNLOCK_EVENTS = ['pointerdown', 'touchend', 'click'];
+// Wires every unlock gesture to sfx.unlock(). unlock() creates the context, so it runs inside the gesture.
+export function bindUnlock(target, sfx) {
+  for (const type of UNLOCK_EVENTS) target.addEventListener(type, () => sfx.unlock(), { passive: true });
+}
+
 export function defaultMakeContext() {
   const C = typeof globalThis !== 'undefined' && (globalThis.AudioContext || globalThis.webkitAudioContext);
   return C ? new C() : null;
@@ -235,6 +253,15 @@ export function createSfx({ storage, makeContext = defaultMakeContext } = {}) {
   let musicTimer = null;
   let musicNodes = [];
 
+  // Resume whenever the context is not running: iOS reports 'interrupted' as well as 'suspended'.
+  function resumeIfHeld() {
+    if (!ctx || ctx.state === 'running' || typeof ctx.resume !== 'function') return;
+    try {
+      const p = ctx.resume();
+      if (p && typeof p.catch === 'function') p.catch(() => { /* best effort */ });
+    } catch (_) { /* resume is best effort */ }
+  }
+
   function unlock() {
     if (!ctx) {
       ctx = makeContext();
@@ -246,9 +273,7 @@ export function createSfx({ storage, makeContext = defaultMakeContext } = {}) {
       musicGain.gain.value = MUSIC_GAIN;
       musicGain.connect(masterGain);
     }
-    if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
-      try { ctx.resume(); } catch (_) { /* resume is best effort */ }
-    }
+    resumeIfHeld();
     return ctx;
   }
 
@@ -264,6 +289,7 @@ export function createSfx({ storage, makeContext = defaultMakeContext } = {}) {
 
   function play(cue, { delay = 0 } = {}) {
     if (!ctx || !state.sound || !CUES[cue]) return;
+    resumeIfHeld();
     try {
       synthesize(cue, ctx, masterGain, ctx.currentTime + 0.02 + delay);
     } catch (_) {

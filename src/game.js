@@ -173,9 +173,10 @@ export function createGame(options = {}) {
     return moved;
   }
 
-  // Lowest standing: party = fewest CON then fewest chips; pvp = fewest chips. Ties go to the lowest index.
+  // Lowest standing on the mode's real score: party = fewest CON then fewest chips; pvp (Set-Up) = fewest points.
+  // Ties go to the lowest index. (Round 6: pvp used chips, which never move in Set-Up, so the leader got the card.)
   function lastPlace() {
-    const key = (p) => (state.mode === 'party' ? [p.con, p.chips, p.index] : [p.chips, p.index]);
+    const key = (p) => (state.mode === 'party' ? [p.con, p.chips, p.index] : [p.points, p.index]);
     let worst = state.players[0];
     for (const p of state.players) {
       const a = key(p);

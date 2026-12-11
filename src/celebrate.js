@@ -73,13 +73,19 @@ export function roundArt(outcome, rng = Math.random) {
   return null;
 }
 
-// Party and set-up end: the last-placed player (last row of the standings, as the scoreboard orders them) gets the
-// lump of coal. Nobody gets it when the last row is also a winner (everyone tied). Pure.
+// Party and set-up end: every player tied on the last row's score gets a lump of coal (round 6: a tie shares it).
+// Score = con, chips and points (party uses con+chips, set-up uses points; the other fields are equal then).
+// Nobody gets it when everyone is tied, and winners never do. Pure. Returns { names, src, text } or null.
 export function lastPlaceCoal(standings, winners = []) {
   if (!standings || standings.length < 2) return null;
   const last = standings[standings.length - 1];
-  if (winners.includes(last.name)) return null;
-  return { name: last.name, src: artSrc(COAL), text: `A lump of coal for ${last.name}` };
+  const sameScore = (s) => s.con === last.con && s.chips === last.chips && s.points === last.points;
+  if (standings.every(sameScore)) return null;
+  const names = standings.filter((s) => sameScore(s) && !winners.includes(s.name)).map((s) => s.name);
+  if (names.length === 0) return null;
+  const list = names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+  const text = names.length === 1 ? `A lump of coal for ${list}` : `Lumps of coal for ${list}`;
+  return { names, src: artSrc(COAL), text };
 }
 
 // Solo end: a rank of Smooth Operator or better gets win_trio; below that, lose_coal. rankFor is passed in so this
@@ -230,6 +236,31 @@ function artImage(art, reducedMotion) {
   img.loading = 'lazy';
   img.decoding = 'async';
   return img;
+}
+
+// The welcome screen's film: the elf, Rudolph and Santa blow raspberries, once, then rest on the last picture. Silent by
+// itself, because browsers block sound before a tap; the sound is trioSamples in fart.js. MP4 first, for older iPhones.
+export const RASPBERRY_FILM = `${ART_DIR}raspberry_trio`;
+export function welcomeFilm(reducedMotion = false) {
+  const v = el('video', 'welcome-film');
+  v.muted = true;
+  v.playsInline = true;
+  v.preload = 'auto';
+  v.autoplay = !reducedMotion;
+  v.poster = `${RASPBERRY_FILM}.webp`;
+  for (const [ext, type] of [['mp4', 'video/mp4'], ['webm', 'video/webm']]) {
+    const s = el('source');
+    s.src = `${RASPBERRY_FILM}.${ext}`;
+    s.type = type;
+    v.appendChild(s);
+  }
+  return v;
+}
+export function playFilm(v) {
+  v.currentTime = 0;
+  const p = v.play();
+  if (p) p.catch(() => { /* stays on its picture */ });
+  return v;
 }
 
 // Plays one plan: { tier, art }. tier picks the effects and headline; art is a { kind, src, caption } image.

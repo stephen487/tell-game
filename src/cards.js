@@ -8,7 +8,7 @@ export const CARD_TYPES = ['CHEAT', 'STEAL', 'SPICE', 'ALIBI', 'JINX'];
 // held: card is never played by hand; ALIBI auto-triggers when a targeting card hits its holder.
 export const CARD_DEFS = {
   CHEAT: { targets: false, held: false, text: 'The Machine ignores your signals for your next answer and reads it as calm.' },
-  STEAL: { targets: true, held: false, text: 'Party: if the Machine catches their next answer this lap, take 1 CON from them. PvP: if you correctly call their next answer, take half their chips.' },
+  STEAL: { targets: true, held: false, text: 'Party: if the Machine catches their next answer this lap, take 1 CON from them. Set-Up: if the Machine catches their next bluff, take 2 points from them.' },
   SPICE: { targets: true, held: false, text: 'Their next question comes from the HARD pack.' },
   ALIBI: { targets: false, held: true, text: 'Held. Cancels one card played against you, automatically.' },
   JINX: { targets: true, held: false, text: "The Machine's sensitivity is doubled for their next answer." },
@@ -19,7 +19,7 @@ export function cardText(type, mode) {
   if (type === 'STEAL' && mode === 'party') {
     return 'If the Machine catches their next answer this lap, take 1 CON from them.';
   }
-  if (type === 'STEAL') return 'If you correctly call their next answer, take half their chips (rounded down).';
+  if (type === 'STEAL') return 'If the Machine catches their next bluff, take 2 points from them (never below 0).';
   return CARD_DEFS[type].text;
 }
 

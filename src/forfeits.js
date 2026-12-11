@@ -25,7 +25,7 @@ export const FORFEITS = {
     "Do your best Santa \"Ho ho ho\" in three different accents.",
     "Dance like an elf for 20 seconds, no music.",
     "Tell a terrible Christmas cracker joke and keep a straight face.",
-    "Read the last text you sent out loud.",
+    "Do a 10-second weather forecast for the North Pole.",
     "Talk like a robot until your next turn.",
   ],
   'naughty-truth': [
@@ -41,10 +41,10 @@ export const FORFEITS = {
     "What's something you've done that you hope your parents never find out?",
   ],
   'naughty-dare': [
-    "Show the group the last photo in your camera roll.",
-    "Let the person on your left post a (harmless) status from your phone. You approve it first.",
+    "Describe your perfect date using only Christmas song titles.",
+    "Give the room your best cheesy chat-up line, Christmas themed.",
     "Do your sexiest walk across the room.",
-    "Read out the last three emojis you sent and who to.",
+    "Narrate the next 20 seconds of the party like a nature documentary.",
     "Serenade the person opposite with a Christmas song.",
     "Do your best seductive Mrs Claus or Mr Claus impression.",
     "Let the group go through your Spotify history for 30 seconds.",

@@ -205,6 +205,10 @@ export const DEFAULT_PACK = 'family';
 export function canStart({ pack = DEFAULT_PACK, adultsConfirmed = false } = {}) {
   return !ADULT_PACK_IDS.includes(pack) || adultsConfirmed === true;
 }
+// Round 6: the state a new group starts from (Play again). Family pack, 18+ not yet confirmed, drinking off.
+export function newGroupDefaults() {
+  return { pack: DEFAULT_PACK, adultsConfirmed: false, packAsked: null, drinkingRule: false };
+}
 PACKS.naughty = [
   "Have you ever snogged someone under the mistletoe you shouldn't have?",
   "Have you ever faked enjoying a present... or anything else?",
