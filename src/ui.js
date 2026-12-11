@@ -313,7 +313,7 @@ function titleView() {
   return panel(
     h('div', { class: 'center' },
       h('p', { class: 'kicker', text: 'A pass-and-play bluffing party' }),
-      h('h1', { text: 'TELL — Christmas Chaos' }),
+      h('h1', { text: 'Santa’s Subterfuge' }),
       h('p', { class: 'honesty', text: 'The Machine measures stress, not lies.' }),
       btn('Start the party', () => go('setup'), { big: true, variant: 'gold', attrs: { 'data-focus': '' } }),
     ),
@@ -893,7 +893,7 @@ function endView() {
   const liarLine = a.lieDetectors.length ? names(a.lieDetectors) : (isParty ? 'The Machine did the detecting' : 'Nobody');
   const coldLine = a.coldest === null ? 'No readings yet' : playerName(a.coldest);
   const shareText = [
-    'TELL — Christmas Chaos',
+    'Santa’s Subterfuge',
     `Biggest Conman: ${conmanLine}`,
     `Human Lie Detector: ${liarLine}`,
     `Coldest Blood: ${coldLine}`,
@@ -906,7 +906,7 @@ function endView() {
     endArtBlock(results.winners, lastPlaceCoal(results.standings, results.winners)),
     bonusBlock(results),
     h('div', { class: 'share-card', 'aria-label': 'Results card' },
-      h('p', { class: 'share-title', text: 'TELL — Christmas Chaos' }),
+      h('p', { class: 'share-title', text: 'Santa’s Subterfuge' }),
       h('p', { class: 'award' }, h('span', { class: 'award-label', text: 'Biggest Conman' }), h('span', { text: conmanLine })),
       h('p', { class: 'award' }, h('span', { class: 'award-label', text: 'Human Lie Detector' }), h('span', { text: liarLine })),
       h('p', { class: 'award' }, h('span', { class: 'award-label', text: 'Coldest Blood' }), h('span', { text: coldLine })),
@@ -1018,7 +1018,7 @@ function soloEndView() {
     h('h2', { 'data-focus': '', tabindex: '-1', text: 'Interrogation over' }),
     h('div', { class: 'art-row' }, h('img', { class: art.kind === 'win' ? 'art-win' : 'art-lose', src: art.src, alt: '', loading: 'lazy', decoding: 'async' })),
     h('div', { class: 'share-card', 'aria-label': 'Solo results' },
-      h('p', { class: 'share-title', text: 'TELL — Interrogation' }),
+      h('p', { class: 'share-title', text: 'Santa’s Subterfuge: Interrogation' }),
       h('p', { class: 'award' }, h('span', { class: 'award-label', text: 'Score' }), h('span', { text: String(r.score) })),
       h('p', { class: 'award' }, h('span', { class: 'award-label', text: 'Best streak' }), h('span', { text: String(r.bestStreak) })),
       h('p', { class: 'award' }, h('span', { class: 'award-label', text: 'Rank' }), h('span', { text: rankFor(r.score) })),
